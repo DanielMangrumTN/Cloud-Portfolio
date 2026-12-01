@@ -5,11 +5,11 @@
     "date": "2026-11",
     "source": "Personal",
     "status": "In progress",
-    "summary": "This website. A static site on S3 behind CloudFront with HTTPS, a serverless visitor counter (API Gateway, Lambda, DynamoDB), all defined in Terraform and deployed by GitHub Actions using OIDC instead of stored keys.",
+    "summary": "This website. A static site in a private S3 bucket, served worldwide over HTTPS by CloudFront. Next: a serverless visitor counter (API Gateway, Lambda, DynamoDB), all defined in Terraform and deployed by GitHub Actions using OIDC instead of stored keys.",
     "tech": ["AWS S3", "CloudFront", "Lambda", "DynamoDB", "Terraform", "GitHub Actions", "Python"],
     "links": {
-      "repo": "",
-      "live": "",
+      "repo": "https://github.com/DanielMangrumTN/Cloud-Portfolio",
+      "live": "https://d1aijmxc55xzc.cloudfront.net",
       "writeup": ""
     }
   }

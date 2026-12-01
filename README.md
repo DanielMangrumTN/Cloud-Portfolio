@@ -2,9 +2,11 @@
 
 My cloud engineering portfolio: a static website hosted on AWS that lists the projects I build during my WGU Cloud Computing degree and on my own.
 
+**Live site: <https://d1aijmxc55xzc.cloudfront.net>**
+
 The site is also a project in its own right. When finished, it will be:
 
-- **Hosted** on Amazon S3, served through CloudFront with HTTPS
+- **Hosted** in a private Amazon S3 bucket, served through CloudFront with HTTPS ✅
 - **Counting visitors** with a serverless backend: API Gateway → Lambda (Python) → DynamoDB
 - **Defined as code** with Terraform
 - **Deployed automatically** with GitHub Actions, connecting to AWS through OIDC (no stored access keys)
@@ -15,8 +17,8 @@ The site is also a project in its own right. When finished, it will be:
 |---|---|---|
 | 0 | Accounts, tools, AWS security baseline | ✅ Done |
 | 1 | Build the site locally | ✅ Done |
-| 2 | Host it on AWS by hand (learning pass) | ⏳ Next |
-| 3 | Rebuild the infrastructure with Terraform | |
+| 2 | Host it on AWS by hand (learning pass) | ✅ Done |
+| 3 | Rebuild the infrastructure with Terraform | ⏳ Next |
 | 4 | Visitor counter (Lambda + DynamoDB) with tests | |
 | 5 | CI/CD with GitHub Actions + OIDC | |
 | 6 | Monitoring, diagram, write-up | |
@@ -67,6 +69,33 @@ Add an entry to `site/data/projects.json`:
 
 Technology filter buttons are created automatically from the `tech` lists.
 
+## How it's hosted
+
+```
+Visitor ──HTTPS──▶ CloudFront ──Origin Access Control──▶ S3 bucket (private, us-east-2)
+```
+
+| Piece | Details |
+|---|---|
+| S3 bucket | `danielmangrum-portfolio-site` in **us-east-2**. All public access blocked, versioning on, SSE-S3 encryption. |
+| CloudFront | Distribution `E806OIF963LCB`. HTTP redirects to HTTPS, default root object `index.html`. |
+| Bucket policy | Allows `s3:GetObject` only to the CloudFront service, and only for this distribution (`AWS:SourceArn` condition). Opening the bucket URL directly returns 403. |
+
+### Deploying a change (until CI/CD in Phase 5)
+
+```bash
+aws s3 sync site/ s3://danielmangrum-portfolio-site --delete
+```
+```bash
+aws cloudfront create-invalidation --distribution-id E806OIF963LCB --paths "/*"
+```
+
+The invalidation tells CloudFront to drop its cached copies so visitors get the new files right away instead of after the cache expires.
+
 ## Notes and lessons learned
 
-- **Identity Center was blocked on a free-plan account.** Enabling IAM Identity Center returned a service control policy denial. AWS Organizations, which Identity Center requires, would have moved the account to the paid plan and ended the free-tier credits. Instead I used an IAM admin user with MFA, and connected the CLI with `aws login`, which issues temporary credentials. No long-lived access keys are stored on my machine.
+- **The account sits inside an AWS Organization with guardrail policies.** My working account is a member of an organization, and service control policies (SCPs) attached at the root override even AdministratorAccess. Reading them explained several "access denied" errors:
+  - **Identity Center:** member accounts may not create their own instance (`sso:CreateInstance` is denied). I used an IAM admin user with MFA instead, and connected the CLI with `aws login`, which issues temporary credentials, so no long-lived access keys are stored on my machine.
+  - **Region restriction:** in us-east-1 only global services are allowed (IAM, CloudFront, ACM, Route 53, billing). Regular services such as S3, Lambda and DynamoDB must run in **us-east-2**, so that is the workload region. CloudFront can serve from a bucket in any region, so visitors see no difference.
+- **Missing default root object.** The site's root URL returned 403 "Access Denied" while `/index.html` worked. CloudFront didn't know which file to serve for `/` until the default root object was set to `index.html`.
+- **Cost check on the firewall.** The CloudFront setup wizard attached an AWS WAF web ACL with three managed rule groups. The flat-rate Free plan wasn't available to this account, so the WAF would have cost roughly $8/month. For a static site with no forms, logins or API, I detached and deleted it. CloudFront still includes AWS Shield Standard DDoS protection. I'll revisit WAF when the visitor-counter API exists.
