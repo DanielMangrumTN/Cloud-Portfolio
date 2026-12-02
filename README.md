@@ -23,7 +23,7 @@ The site is also a project in its own right. When finished, it will be:
 | 3 | Rebuild the infrastructure with Terraform | ✅ Done |
 | 4 | Visitor counter (Lambda + DynamoDB) with tests | ✅ Done |
 | 5 | CI/CD with GitHub Actions + OIDC | ✅ Done |
-| 6 | Monitoring, diagram, write-up | ⏳ Next |
+| 6 | Monitoring, diagram, write-up | 🔶 Monitoring and diagram done; write-up next |
 
 ## Project layout
 
@@ -46,11 +46,13 @@ terraform/             ← all AWS infrastructure, as code
   dynamodb.tf          Visitor count table (on-demand, encrypted, point-in-time recovery)
   lambda.tf            Counter function, least-privilege IAM role, 14-day log retention
   api.tf               HTTP API with CORS locked to the site and rate limiting
+  monitoring.tf        CloudWatch alarms, dashboard and the SNS alert topic
   imports.tf           Adopts the resources first built by hand in Phase 2
   outputs.tf           Site URL, bucket name, distribution ID, counter API URL
 bootstrap/main.tf      ← GitHub OIDC provider + CI roles (applied by an admin, never by CI)
 .github/workflows/
   deploy.yml           CI/CD: test, plan on pull requests, deploy on main
+  uptime.yml           Hourly outside-in check of the site and API
 ```
 
 ## Run it locally
@@ -88,14 +90,45 @@ Add an entry to `site/data/projects.json`:
 
 Technology filter buttons are created automatically from the `tech` lists.
 
-## How it's hosted
+## Architecture
 
+```mermaid
+flowchart LR
+    visitor([Visitor's browser])
+
+    subgraph edge["Global edge"]
+        cf["CloudFront<br/>HTTPS, caching"]
+    end
+
+    subgraph ohio["AWS us-east-2 (Ohio)"]
+        s3[("S3 bucket<br/>private site files")]
+        api["API Gateway<br/>HTTP API, rate limited"]
+        fn["Lambda<br/>Python 3.13"]
+        db[("DynamoDB<br/>visitor count")]
+        cw["CloudWatch<br/>alarms + dashboard"]
+        sns["SNS topic<br/>email alerts"]
+    end
+
+    subgraph github["GitHub"]
+        repo["Repository"]
+        ci["Actions: CI/CD<br/>test → plan → apply → upload"]
+        up["Actions: hourly<br/>uptime check"]
+    end
+
+    visitor -- "HTTPS" --> cf
+    cf -- "Origin Access Control" --> s3
+    visitor -- "GET/POST /count" --> api --> fn --> db
+    fn -. "metrics" .-> cw
+    api -. "metrics" .-> cw
+    cw -- "alarm" --> sns
+    repo --> ci
+    ci -- "OIDC, temporary credentials" --> ohio
+    ci -- "invalidate cache" --> cf
+    up -. "checks site + API" .-> cf
+    up -. " " .-> api
 ```
-Visitor ──HTTPS──▶ CloudFront ──Origin Access Control──▶ S3 bucket (private, us-east-2)
-   │
-   └─ page JavaScript ──HTTPS──▶ API Gateway (HTTP API) ──▶ Lambda (Python) ──▶ DynamoDB
-                                  GET/POST /count            least-privilege role
-```
+
+## How it's hosted
 
 | Piece | Details |
 |---|---|
@@ -136,6 +169,26 @@ terraform apply
 ```
 
 `plan` previews changes without making any; `apply` makes them after you confirm.
+
+## Monitoring
+
+| What | How | Cost |
+|---|---|---|
+| Visitor counter errors, throttles, slow responses | CloudWatch alarms on the Lambda (`portfolio-visitor-counter-*`) | Free tier (10 alarms) |
+| API server errors (5xx) | CloudWatch alarm on API Gateway (`portfolio-visitor-api-5xx`) | Free tier |
+| Alerts | Alarms notify the `portfolio-alerts` SNS topic, which emails me when an alarm fires and again when it recovers | Free tier |
+| Site and API reachable from outside AWS | `.github/workflows/uptime.yml` runs every hour: loads the page, the project data, checks the HTTP→HTTPS redirect, and calls the API (GET only, so it doesn't change the count). A failed run emails me through GitHub. | Free |
+| Everything at a glance | CloudWatch dashboard `portfolio-site`: CloudFront requests and error rates, Lambda calls, errors and response time, alarm status | Free (3 dashboards included) |
+
+**Why the site itself is watched from GitHub, not CloudWatch:** CloudFront publishes its metrics only in us-east-1, and the organization's guardrail policy doesn't allow creating alarms there. The dashboard can still *display* those metrics; the uptime workflow covers alerting.
+
+**Email subscription:** the SNS topic is in Terraform, but the email subscription was added once by hand so the address isn't in this public repository:
+
+```bash
+aws sns subscribe --topic-arn <alerts_topic_arn output> --protocol email --notification-endpoint you@example.com
+```
+
+AWS then sends a confirmation email; alerts start after the link in it is clicked.
 
 ## Deploying: CI/CD with GitHub Actions
 

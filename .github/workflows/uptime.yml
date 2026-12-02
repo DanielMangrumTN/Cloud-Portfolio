@@ -1,0 +1,51 @@
+# Free uptime check: every hour, load the live site and the visitor counter
+# API from outside AWS, the way a visitor would. If either is down or wrong,
+# the run fails and GitHub emails the repository owner.
+#
+# It uses GET only, so it never changes the visitor count, and it needs no
+# AWS access at all.
+
+name: Uptime check
+
+on:
+  schedule:
+    - cron: "17 * * * *" # 17 minutes past every hour (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SITE_URL: https://d1aijmxc55xzc.cloudfront.net
+  API_URL: https://bfgv9a6v2c.execute-api.us-east-2.amazonaws.com/count
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Site loads over HTTPS
+        run: |
+          curl --fail --silent --show-error --max-time 15 --retry 2 "$SITE_URL/" -o page.html
+          grep -q "Daniel Mangrum" page.html
+          echo "Site OK"
+
+      - name: Project data loads
+        run: |
+          curl --fail --silent --show-error --max-time 15 --retry 2 "$SITE_URL/data/projects.json" \
+            | python3 -c "import json,sys; data = json.load(sys.stdin); assert len(data) > 0; print(f'{len(data)} project(s) OK')"
+
+      - name: HTTP redirects to HTTPS
+        run: |
+          code=$(curl --silent --output /dev/null --max-time 15 --write-out "%{http_code}" "http://${SITE_URL#https://}/")
+          test "$code" = "301" || { echo "Expected 301, got $code"; exit 1; }
+          echo "Redirect OK"
+
+      - name: Visitor counter API responds
+        run: |
+          curl --fail --silent --show-error --max-time 15 --retry 2 "$API_URL" \
+            | python3 -c "import json,sys; count = json.load(sys.stdin)['count']; assert isinstance(count, int); print(f'Count is {count}')"
+
+      - name: Summary
+        if: always()
+        run: echo "Checked $SITE_URL and the counter API at $(date -u '+%Y-%m-%d %H:%M UTC')" >> "$GITHUB_STEP_SUMMARY"

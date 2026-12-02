@@ -211,6 +211,37 @@ data "aws_iam_policy_document" "deploy" {
     resources = ["*"]
   }
 
+  # Monitoring (Phase 6): the project's alarms, dashboard and alert topic.
+  statement {
+    sid = "Alarms"
+    actions = [
+      "cloudwatch:PutMetricAlarm",
+      "cloudwatch:DeleteAlarms",
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+      "cloudwatch:ListTagsForResource",
+    ]
+    resources = ["arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:${local.name_prefix}*"]
+  }
+
+  statement {
+    sid       = "Dashboard"
+    actions   = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
+    resources = ["arn:aws:cloudwatch::${local.account_id}:dashboard/${local.name_prefix}*"]
+  }
+
+  statement {
+    sid       = "MonitoringRead"
+    actions   = ["cloudwatch:DescribeAlarms", "cloudwatch:ListDashboards"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "AlertTopic"
+    actions   = ["sns:*"]
+    resources = ["arn:aws:sns:${local.region}:${local.account_id}:${local.name_prefix}*"]
+  }
+
   # The Lambda's own role: the pipeline may manage it and hand it to Lambda,
   # but cannot touch any other role (including its own).
   statement {
