@@ -42,7 +42,10 @@ provider "aws" {
 }
 
 locals {
-  github_repo  = "DanielMangrumTN/Cloud-Portfolio"
+  # GitHub's OIDC "sub" claim identifies the repo as owner@ownerId/repo@repoId.
+  # The numeric IDs never change, so a deleted-and-recreated repo (or a new
+  # owner of the same name) can't match this trust policy.
+  github_repo  = "DanielMangrumTN@348611233/Cloud-Portfolio@1466130864"
   region       = "us-east-2"
   account_id   = data.aws_caller_identity.current.account_id
   site_bucket  = "danielmangrum-portfolio-site"
