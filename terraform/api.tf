@@ -4,6 +4,7 @@
 
 resource "aws_apigatewayv2_api" "visitor_counter" {
   name          = "portfolio-visitor-counter"
+  description   = "Visitor counter for the portfolio site (GET reads, POST adds one)"
   protocol_type = "HTTP"
 
   # CORS: browsers only let pages call an API on another address if the API
