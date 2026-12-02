@@ -1,0 +1,4 @@
+# Tools for developing and testing the backend on your computer.
+# (The Lambda function itself only needs boto3, which AWS provides.)
+pytest>=8
+boto3

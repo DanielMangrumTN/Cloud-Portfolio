@@ -25,6 +25,8 @@ venv/
 
 # ---- Build output (Lambda zip files, etc.) ----
 dist/
+terraform/build/
+tfplan
 *.zip
 
 # ---- Editor / OS clutter ----

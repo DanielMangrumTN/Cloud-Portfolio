@@ -186,20 +186,36 @@ function projectCard(p) {
   return card;
 }
 
-// ---------- 5. Visitor counter (Phase 4) ----------
+// ---------- 5. Visitor counter ----------
+// Counts each browser session once: the first page load POSTs (adds 1),
+// later loads and refreshes in the same session only GET the number.
 
 async function loadVisitorCount() {
   const target = document.getElementById("visitor-count");
   const url = window.SITE_CONFIG && window.SITE_CONFIG.counterApiUrl;
-  if (!target || !url) return; // no API yet: leave the "—"
+  if (!target || !url) return; // no API configured: leave the "—"
+
+  const alreadyCounted = readSessionFlag();
 
   try {
-    const response = await fetch(url, { method: "POST" });
+    const response = await fetch(url, { method: alreadyCounted ? "GET" : "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     target.textContent = Number(data.count).toLocaleString();
+    if (!alreadyCounted) writeSessionFlag();
   } catch (err) {
     console.error("Visitor counter failed:", err);
   }
+}
+
+// sessionStorage can be unavailable (private browsing, blocked storage), so
+// both helpers fail quietly. Worst case, a refresh gets counted again.
+function readSessionFlag() {
+  try { return sessionStorage.getItem("counted") === "1"; } catch { return false; }
+}
+
+function writeSessionFlag() {
+  try { sessionStorage.setItem("counted", "1"); } catch { /* ignore */ }
 }
 
 // ---------- Small helpers ----------
