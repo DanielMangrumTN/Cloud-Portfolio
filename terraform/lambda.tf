@@ -4,6 +4,10 @@ data "archive_file" "visitor_counter" {
   type        = "zip"
   source_file = "${path.module}/../backend/visitor_counter/app.py"
   output_path = "${path.module}/build/visitor_counter.zip"
+
+  # Same file permissions in the zip on Windows and Linux, so the zip (and
+  # its hash) is identical wherever Terraform runs.
+  output_file_mode = "0644"
 }
 
 # ---------- Permissions (least privilege) ----------

@@ -1,0 +1,10 @@
+# Store and check out text files with Unix (LF) line endings everywhere.
+# Without this, Windows checkouts convert to CRLF, so the Lambda zip built on
+# this computer differs from the one built in GitHub Actions, and Terraform
+# would redeploy the function every time the two alternate.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary

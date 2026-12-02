@@ -1,0 +1,139 @@
+# CI/CD for the portfolio.
+#
+#   Pull request -> run tests, then preview infrastructure changes (terraform plan)
+#   Push to main -> run tests, apply Terraform, upload the site, refresh CloudFront
+#
+# AWS access uses OIDC: GitHub hands the workflow a short-lived signed token,
+# AWS checks it and returns temporary credentials for a role. No AWS keys are
+# stored in GitHub. The role ARNs live in repository variables (Settings ->
+# Secrets and variables -> Actions -> Variables).
+
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+# Never run two deploys at once; a newer push waits for the current one.
+concurrency:
+  group: portfolio-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-2
+  TF_VERSION: 1.17.1
+  SITE_BUCKET: danielmangrum-portfolio-site
+  CACHE_CONTROL: "public, max-age=0, s-maxage=86400, must-revalidate"
+
+jobs:
+  test:
+    name: Test backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test tools
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest backend -v
+
+  plan:
+    name: Terraform plan (preview)
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # needed to request the OIDC token
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Sign in to AWS (read-only role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - run: terraform init -input=false
+
+      - run: terraform validate
+
+      # -lock=false: the read-only role can't write the state lock file, and a
+      # plan never changes anything anyway.
+      - name: Plan
+        run: |
+          terraform plan -input=false -no-color -lock=false | tee plan.txt
+          {
+            echo '## Terraform plan'
+            echo '```'
+            tail -n 60 plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Sign in to AWS (deploy role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        working-directory: terraform
+        run: terraform init -input=false
+
+      - name: Terraform plan
+        working-directory: terraform
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Terraform apply
+        working-directory: terraform
+        run: terraform apply -input=false -no-color tfplan
+
+      - name: Upload site to S3
+        run: |
+          aws s3 sync site/ "s3://${SITE_BUCKET}" --delete \
+            --cache-control "${CACHE_CONTROL}"
+
+      - name: Refresh CloudFront cache
+        working-directory: terraform
+        run: |
+          DIST_ID=$(terraform output -raw cloudfront_distribution_id)
+          aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*"
+          echo "Deployed to $(terraform output -raw site_url)" >> "$GITHUB_STEP_SUMMARY"
