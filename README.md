@@ -1,5 +1,7 @@
 # Cloud Portfolio
 
+[![CI/CD](https://github.com/DanielMangrumTN/Cloud-Portfolio/actions/workflows/deploy.yml/badge.svg)](https://github.com/DanielMangrumTN/Cloud-Portfolio/actions/workflows/deploy.yml)
+
 My cloud engineering portfolio: a static website hosted on AWS that lists the projects I build during my WGU Cloud Computing degree and on my own.
 
 **Live site: <https://d1aijmxc55xzc.cloudfront.net>**
@@ -9,7 +11,7 @@ The site is also a project in its own right. When finished, it will be:
 - **Hosted** in a private Amazon S3 bucket, served through CloudFront with HTTPS ✅
 - **Counting visitors** with a serverless backend: API Gateway → Lambda (Python) → DynamoDB ✅
 - **Defined as code** with Terraform ✅
-- **Deployed automatically** with GitHub Actions, connecting to AWS through OIDC (no stored access keys)
+- **Deployed automatically** with GitHub Actions, connecting to AWS through OIDC (no stored access keys) ✅
 
 ## Progress
 
@@ -20,8 +22,8 @@ The site is also a project in its own right. When finished, it will be:
 | 2 | Host it on AWS by hand (learning pass) | ✅ Done |
 | 3 | Rebuild the infrastructure with Terraform | ✅ Done |
 | 4 | Visitor counter (Lambda + DynamoDB) with tests | ✅ Done |
-| 5 | CI/CD with GitHub Actions + OIDC | ⏳ Next |
-| 6 | Monitoring, diagram, write-up | |
+| 5 | CI/CD with GitHub Actions + OIDC | ✅ Done |
+| 6 | Monitoring, diagram, write-up | ⏳ Next |
 
 ## Project layout
 
@@ -46,6 +48,9 @@ terraform/             ← all AWS infrastructure, as code
   api.tf               HTTP API with CORS locked to the site and rate limiting
   imports.tf           Adopts the resources first built by hand in Phase 2
   outputs.tf           Site URL, bucket name, distribution ID, counter API URL
+bootstrap/main.tf      ← GitHub OIDC provider + CI roles (applied by an admin, never by CI)
+.github/workflows/
+  deploy.yml           CI/CD: test, plan on pull requests, deploy on main
 ```
 
 ## Run it locally
@@ -132,16 +137,32 @@ terraform apply
 
 `plan` previews changes without making any; `apply` makes them after you confirm.
 
-### Deploying a site change (until CI/CD in Phase 5)
+## Deploying: CI/CD with GitHub Actions
 
-```bash
-aws s3 sync site/ s3://danielmangrum-portfolio-site --delete --cache-control "public, max-age=0, s-maxage=86400, must-revalidate"
-```
-```bash
-aws cloudfront create-invalidation --distribution-id E806OIF963LCB --paths "/*"
-```
+Deploying is `git push`. The workflow in `.github/workflows/deploy.yml` does the rest:
 
-The `Cache-Control` header lets CloudFront cache files for a day (`s-maxage`) but makes browsers check for a newer version on every visit (`max-age=0`). The invalidation then tells CloudFront to drop its cached copies, so visitors get the new files right away.
+| Event | What runs |
+|---|---|
+| Pull request to `main` | Backend tests → `terraform fmt` check, `validate`, and `plan`. The plan appears in the run's summary, and nothing is changed. |
+| Push to `main` | Backend tests → `terraform apply` → upload `site/` to S3 → CloudFront invalidation |
+| Manual ("Run workflow" button) | Same as a push to `main` |
+
+### How GitHub signs in to AWS (OIDC, no stored keys)
+
+GitHub gives each workflow run a short-lived signed token describing where it came from. AWS checks the signature and, if the token matches a role's trust policy, hands back temporary credentials that expire within an hour. No AWS access keys exist anywhere in GitHub.
+
+| Role | Who can use it | What it can do |
+|---|---|---|
+| `github-actions-portfolio-plan` | Pull requests in this repo only | Read-only (`ReadOnlyAccess`) |
+| `github-actions-portfolio-deploy` | The `main` branch of this repo only | Only this project's resources: the site bucket, Terraform state, CloudFront, and `portfolio-*` tables, functions, logs and Lambda role, plus the API |
+
+The OIDC provider and both roles live in a separate Terraform stack, `bootstrap/`, which only an admin applies from their own machine. So the pipeline can deploy the site but can never widen its own permissions.
+
+Role ARNs are stored as repository **variables** (`AWS_PLAN_ROLE_ARN`, `AWS_DEPLOY_ROLE_ARN`), not secrets; they aren't sensitive on their own.
+
+### Caching
+
+Site files are uploaded with `Cache-Control: public, max-age=0, s-maxage=86400, must-revalidate`. CloudFront caches them for a day (`s-maxage`), browsers check for a newer version on every visit (`max-age=0`), and every deploy ends with an invalidation so changes show up right away.
 
 ## Notes and lessons learned
 
@@ -152,4 +173,6 @@ The `Cache-Control` header lets CloudFront cache files for a day (`s-maxage`) bu
 - **Cost check on the firewall.** The CloudFront setup wizard attached an AWS WAF web ACL with three managed rule groups. The flat-rate Free plan wasn't available to this account, so the WAF would have cost roughly $8/month. For a static site with no forms, logins or API, I detached and deleted it. CloudFront still includes AWS Shield Standard DDoS protection. I'll revisit WAF when the visitor-counter API exists.
 - **Importing instead of rebuilding.** Rather than deleting the hand-built resources and recreating them, I wrote Terraform code to match them and used `import` blocks so Terraform adopted the existing bucket, policy and distribution. The site URL stayed the same and there was no downtime. The first plan showed 8 imports, 0 creates and 0 destroys; the only changes were project tags and the bucket policy rewritten in Terraform's format with the same meaning. A follow-up `terraform plan` reported no differences.
 - **Browsers kept stale JavaScript after a deploy.** After uploading the counter code and invalidating CloudFront, the live site was correct, but a browser that had visited before kept running its cached copy of the old `config.js`, so the counter never appeared. S3 objects had no `Cache-Control` header, so browsers guessed how long to cache them. Uploading with `max-age=0, s-maxage=86400` fixed it: browsers revalidate every visit (cheap `304 Not Modified` responses), while CloudFront still caches for a day.
+- **GitHub's OIDC subject format changed.** The first pipeline run failed with "Not authorized to perform sts:AssumeRoleWithWebIdentity." CloudTrail showed the token's subject was `repo:DanielMangrumTN@348611233/Cloud-Portfolio@1466130864:ref:refs/heads/main`, which includes permanent numeric IDs for the owner and repo, not the `repo:owner/name:...` form most tutorials show. Matching that exact subject fixed it, and it's stricter: a repo recreated under the same name can't match.
+- **Same code, different Lambda zip.** Terraform zips the Lambda code and redeploys whenever the zip's hash changes. Windows checks files out with CRLF line endings and Linux with LF, and the two systems set different file permissions in the zip, so local and CI runs would keep redeploying the function back and forth. A `.gitattributes` file forcing LF, plus a fixed `output_file_mode` on the zip, made both builds identical. Verified by a local `terraform plan` showing no changes right after a CI apply.
 - **Testing without AWS.** The Lambda's logic takes the table as a parameter, so tests pass in a fake table instead of mocking AWS. That keeps the tests fast, free and independent of credentials, which matters once they run in CI.
