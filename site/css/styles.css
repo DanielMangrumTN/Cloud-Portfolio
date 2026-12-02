@@ -409,6 +409,108 @@ button { font: inherit; cursor: pointer; }
 
 .site-footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 20px 0 0; }
 
+/* ---------- Write-up articles (site/writeups/) ---------- */
+
+.writeup-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 40px 16px 60px;
+}
+
+.writeup-nav {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  font-size: 0.9rem;
+}
+.writeup-nav a, .writeup-footer a { color: var(--accent); }
+.writeup-nav a:hover, .writeup-footer a:hover { text-decoration: underline; }
+
+.writeup { padding: 40px; }
+.writeup section { margin-top: 36px; }
+.writeup h2 { font-size: 1.35rem; margin-bottom: 14px; }
+.writeup h3 { font-size: 1.02rem; margin-bottom: 8px; }
+.writeup p { margin-bottom: 12px; font-weight: 300; }
+.writeup p strong, .writeup li strong { color: var(--text); font-weight: 500; }
+.writeup .lead { font-size: 1.08rem; color: var(--text); font-weight: 400; }
+.writeup code {
+  font-family: var(--mono);
+  font-size: 0.84em;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  word-break: break-word;
+}
+
+.writeup-eyebrow {
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.78rem !important;
+  font-weight: 500 !important;
+  margin-bottom: 6px !important;
+}
+.writeup-meta { color: var(--muted); font-size: 0.88rem; margin-top: 16px; }
+
+.writeup-list { display: grid; gap: 10px; padding-left: 0; }
+.writeup-list li {
+  position: relative;
+  padding-left: 20px;
+  font-weight: 300;
+}
+.writeup-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.72em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.lesson {
+  background: var(--card-gradient);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px 8px;
+  margin-bottom: 16px;
+}
+.takeaway {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  color: var(--text-soft);
+}
+
+/* simple architecture diagram */
+.arch { display: grid; gap: 12px; margin: 8px 0 20px; }
+.arch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.arch-box {
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-width: 110px;
+}
+.arch-box strong { color: var(--text); font-weight: 500; font-size: 0.9rem; }
+.arch-box span { color: var(--muted); font-size: 0.75rem; }
+.arch-arrow { color: var(--accent); font-size: 0.8rem; white-space: nowrap; }
+
+.writeup-footer {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 /* ============================================================
    Smaller screens
    ============================================================ */
@@ -473,4 +575,8 @@ button { font: inherit; cursor: pointer; }
   .timeline ol { padding-left: 28px; }
   .timeline li::after { left: -33.5px; }
   .contacts-toggle span { display: none; }
+  .writeup { padding: 24px 18px; }
+  .lesson { padding: 16px 16px 4px; }
+  .arch-box { min-width: 0; flex: 1 1 40%; }
+  .arch-arrow { display: none; }
 }
