@@ -23,7 +23,7 @@ The site is also a project in its own right. When finished, it will be:
 | 3 | Rebuild the infrastructure with Terraform | ✅ Done |
 | 4 | Visitor counter (Lambda + DynamoDB) with tests | ✅ Done |
 | 5 | CI/CD with GitHub Actions + OIDC | ✅ Done |
-| 6 | Monitoring, diagram, write-up | 🔶 Monitoring and diagram done; write-up next |
+| 6 | Monitoring, diagram, write-up | ✅ Done |
 
 ## Project layout
 
@@ -34,6 +34,7 @@ site/                  ← everything that gets uploaded to S3
   js/main.js           Tabs, project cards and filters, skill bars, visitor counter
   js/config.js         Site settings (visitor counter API address)
   data/projects.json   ← the list of projects
+  writeups/            Project write-up pages, linked from each project card
 backend/
   visitor_counter/app.py   Lambda function: GET reads the count, POST adds one
   tests/test_app.py        pytest tests (use a fake table; no AWS needed)

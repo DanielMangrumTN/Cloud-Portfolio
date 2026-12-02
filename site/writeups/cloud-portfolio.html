@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How I Built This Site on AWS | Daniel Mangrum</title>
+  <meta name="description" content="Write-up: building a serverless portfolio site on AWS with S3, CloudFront, Lambda, DynamoDB, Terraform and GitHub Actions, and the problems I hit along the way.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/styles.css">
+</head>
+<body>
+
+  <div class="writeup-page">
+
+    <nav class="writeup-nav">
+      <a href="../index.html#projects">← Back to projects</a>
+      <a href="https://github.com/DanielMangrumTN/Cloud-Portfolio">View the code on GitHub →</a>
+    </nav>
+
+    <article class="panel active writeup">
+
+      <header>
+        <p class="writeup-eyebrow">Project write-up</p>
+        <h1 class="article-title">How I built this site on AWS</h1>
+        <p class="writeup-meta">December 2026 · About a 7-minute read</p>
+      </header>
+
+      <!-- TODO (Daniel): read this through and change anything that doesn't sound
+           like you. It's your story; the facts are from the build log. -->
+
+      <section>
+        <p class="lead">
+          This portfolio is itself a cloud project. It's a static website served worldwide over HTTPS,
+          with a serverless visitor counter, every piece of infrastructure defined in Terraform, and a
+          pipeline that tests and deploys it on every push, without a single long-lived AWS key.
+        </p>
+        <p>
+          I built it in phases while starting my Cloud Computing degree at WGU. The most useful part
+          wasn't the parts that worked the first time. It was the seven things that didn't, and
+          working out why.
+        </p>
+      </section>
+
+      <section>
+        <h2>The architecture</h2>
+
+        <div class="arch">
+          <div class="arch-row">
+            <div class="arch-box"><strong>Browser</strong><span>visitor</span></div>
+            <div class="arch-arrow">HTTPS →</div>
+            <div class="arch-box"><strong>CloudFront</strong><span>global CDN, HTTPS</span></div>
+            <div class="arch-arrow">OAC →</div>
+            <div class="arch-box"><strong>S3</strong><span>private bucket</span></div>
+          </div>
+          <div class="arch-row">
+            <div class="arch-box"><strong>Page JS</strong><span>GET / POST /count</span></div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-box"><strong>API Gateway</strong><span>HTTP API, rate limited</span></div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-box"><strong>Lambda</strong><span>Python 3.13</span></div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-box"><strong>DynamoDB</strong><span>visitor count</span></div>
+          </div>
+          <div class="arch-row">
+            <div class="arch-box"><strong>GitHub Actions</strong><span>test → plan → apply</span></div>
+            <div class="arch-arrow">OIDC →</div>
+            <div class="arch-box"><strong>AWS</strong><span>temporary credentials</span></div>
+            <div class="arch-arrow">·</div>
+            <div class="arch-box"><strong>CloudWatch</strong><span>alarms → email</span></div>
+          </div>
+        </div>
+
+        <ul class="writeup-list">
+          <li><strong>Hosting:</strong> site files live in a private S3 bucket. Only my CloudFront distribution can read them, enforced by Origin Access Control and a bucket policy scoped to that one distribution. Opening the bucket directly returns 403.</li>
+          <li><strong>Visitor counter:</strong> the page calls a small HTTP API backed by a Python Lambda, which updates a single DynamoDB item atomically. Each browser session is counted once, so refreshing doesn't inflate the number.</li>
+          <li><strong>Infrastructure as code:</strong> everything is in Terraform, with state in a versioned S3 bucket and native state locking.</li>
+          <li><strong>CI/CD:</strong> pull requests run tests and a read-only <code>terraform plan</code>; merging to <code>main</code> applies changes, uploads the site and refreshes CloudFront.</li>
+          <li><strong>Monitoring:</strong> CloudWatch alarms email me on Lambda errors, throttles, slow responses or API 5xx errors, and an hourly GitHub Actions job checks the live site from outside AWS.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>What went wrong (and what I learned)</h2>
+
+        <div class="lesson">
+          <h3>1. "Access denied," even as an administrator</h3>
+          <p>
+            My first attempts to enable IAM Identity Center, and later to create an S3 bucket, failed
+            even though my user had <code>AdministratorAccess</code>. The CLI error mentioned an explicit deny in a
+            <em>service control policy</em>. Running <code>aws organizations describe-organization</code> showed that
+            my account was a member of an AWS Organization, and reading its SCPs explained everything:
+            member accounts can't create their own Identity Center instance, and in us-east-1 only
+            global services such as IAM, CloudFront and Route 53 are allowed.
+          </p>
+          <p class="takeaway">
+            <strong>Takeaway:</strong> SCPs override IAM. An explicit deny wins, even over admin. I moved all
+            regional resources to <strong>us-east-2</strong>, which also turned out to be a clean design:
+            one workload region, with global services where they belong.
+          </p>
+        </div>
+
+        <div class="lesson">
+          <h3>2. The homepage returned 403, but /index.html worked</h3>
+          <p>
+            After setting up CloudFront, the site's root URL said "Access Denied" while
+            <code>/index.html</code> loaded fine. The distribution had no <em>default root object</em>, so
+            CloudFront asked S3 for an object with an empty name.
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> set <code>default_root_object = "index.html"</code>, and test the bare domain, not just a file path.</p>
+        </div>
+
+        <div class="lesson">
+          <h3>3. A firewall that would have cost more than everything else</h3>
+          <p>
+            The CloudFront setup wizard quietly attached an AWS WAF web ACL with three managed rule groups.
+            The flat-rate free plan that includes WAF was blocked for my account (the pricing-plan API was denied by
+            the same organization policy), so at standard pricing it would have been roughly $8 a month, far more than the rest of the site. For static files with no
+            forms or logins, I removed it. CloudFront still includes AWS Shield Standard for DDoS protection.
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> read what a wizard creates. Every security control has a cost, and it should match the actual risk.</p>
+        </div>
+
+        <div class="lesson">
+          <h3>4. Adopting hand-built resources into Terraform</h3>
+          <p>
+            I first built the bucket and distribution by hand to learn each piece. Instead of deleting them and
+            recreating everything in Terraform (and changing the site's address), I wrote matching code and used
+            <code>import</code> blocks. The first plan showed <strong>8 to import, 0 to create, 0 to destroy</strong>, and a
+            follow-up plan showed no differences.
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> import blocks bring existing infrastructure under code with zero downtime.</p>
+        </div>
+
+        <div class="lesson">
+          <h3>5. Browsers kept running old JavaScript</h3>
+          <p>
+            After deploying the visitor counter and invalidating CloudFront, the live files were correct, but my
+            browser still ran its cached copy of the old config file, so the counter never appeared. S3 sent no
+            <code>Cache-Control</code> header, so the browser guessed how long to keep the files. I now upload with
+            <code>max-age=0, s-maxage=86400</code>: CloudFront caches for a day, and browsers check for a newer version
+            on every visit (a cheap <code>304 Not Modified</code> when nothing has changed).
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> there are two caches, the CDN and the browser, and they need different rules.</p>
+        </div>
+
+        <div class="lesson">
+          <h3>6. GitHub's OIDC token didn't match my trust policy</h3>
+          <p>
+            The first pipeline run failed with "Not authorized to perform
+            <code>sts:AssumeRoleWithWebIdentity</code>." CloudTrail showed the token's subject was
+            <code>repo:Owner@id/Repo@id:ref:refs/heads/main</code>, which includes permanent numeric IDs, not the
+            <code>repo:owner/repo</code> form most tutorials use. Matching that exact subject fixed it, and it's stricter:
+            a repo recreated with the same name can't match.
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> when auth fails, read the audit log for what was actually sent instead of guessing.</p>
+        </div>
+
+        <div class="lesson">
+          <h3>7. Same code, different Lambda package</h3>
+          <p>
+            Terraform redeploys a Lambda whenever its zip file's hash changes. My Windows machine and the Linux CI
+            runner produced different zips from identical code, because of different line endings and file
+            permissions, so local and CI runs would have redeployed the function back and forth forever. A
+            <code>.gitattributes</code> file forcing LF endings, plus a fixed file mode on the zip, made the builds identical.
+          </p>
+          <p class="takeaway"><strong>Takeaway:</strong> reproducible builds matter even for a tiny function.</p>
+        </div>
+      </section>
+
+      <section>
+        <h2>Security decisions</h2>
+        <ul class="writeup-list">
+          <li><strong>No long-lived keys anywhere.</strong> I sign in to the CLI with temporary credentials (<code>aws login</code>), and GitHub Actions uses OIDC.</li>
+          <li><strong>Two CI roles.</strong> Pull requests get a read-only role. Only the <code>main</code> branch can assume the deploy role, which is scoped to this project's resources.</li>
+          <li><strong>The pipeline can't widen its own permissions.</strong> The OIDC provider and CI roles live in a separate Terraform stack that only I apply.</li>
+          <li><strong>Least privilege for the Lambda:</strong> it can read and update one table and write its own logs, nothing else.</li>
+          <li><strong>Private by default:</strong> the bucket blocks all public access, encryption is on everywhere, and the API only accepts browser calls from this site and is rate limited.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Cost</h2>
+        <p>
+          About <strong>$0 a month</strong> at portfolio traffic levels: S3, CloudFront, Lambda, API Gateway, DynamoDB,
+          CloudWatch alarms and SNS all fall within free tiers, and the uptime checks run free on GitHub. A $5 budget
+          alert backs that up.
+        </p>
+      </section>
+
+      <section>
+        <h2>How I worked</h2>
+        <!-- TODO (Daniel): keep, edit or remove this section. Being upfront about using
+             AI tools is increasingly common and interviewers often ask about it. -->
+        <p>
+          I used an AI coding assistant (Claude Code) as a pair programmer throughout: to explain unfamiliar
+          services, draft Terraform and code for me to review, and help debug. I made the decisions, ran and verified
+          each step in my own AWS account, and worked through every failure above. Learning to check an assistant's
+          output against what AWS actually does (plans, CloudTrail, real requests) was part of the project.
+        </p>
+      </section>
+
+      <section>
+        <h2>What's next</h2>
+        <ul class="writeup-list">
+          <li>A custom domain with an ACM certificate.</li>
+          <li>Security headers (CSP, HSTS) via a CloudFront response headers policy.</li>
+          <li>WGU course projects added to the portfolio as I complete them.</li>
+        </ul>
+      </section>
+
+      <footer class="writeup-footer">
+        <a class="button-link" href="https://github.com/DanielMangrumTN/Cloud-Portfolio">Read the code and README on GitHub →</a>
+        <a href="../index.html#projects">← Back to projects</a>
+      </footer>
+    </article>
+
+    <footer class="site-footer">&copy; <span id="year">2026</span> Daniel Mangrum</footer>
+  </div>
+
+  <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
+</body>
+</html>
